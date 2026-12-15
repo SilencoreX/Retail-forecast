@@ -41,7 +41,7 @@
 
   const W = 1240, H = 1754, M = 72, CW = W - M * 2;
   const INK = '#0e0f12', INK2 = '#5c5f66', LINE = '#e2e0d9', BLUE = '#2451e6';
-  let canvas, ctx, y, pages, pageNo;
+  let canvas, ctx, y, pages, pageNo, footer = 'Stockcast report';
 
   function font(size, weight) { ctx.font = (weight || 400) + ' ' + size + 'px Geist, system-ui, sans-serif'; }
 
@@ -65,7 +65,7 @@
     font(18);
     ctx.fillStyle = INK2;
     ctx.textAlign = 'left';
-    ctx.fillText('Stockcast report', M, H - 36);
+    ctx.fillText(footer, M, H - 36);
     ctx.textAlign = 'right';
     ctx.fillText('Page ' + pageNo, W - M, H - 36);
     ctx.textAlign = 'left';
@@ -124,10 +124,21 @@
   async function summary(d) {
     await document.fonts.ready;
     start();
-    logo(M - 4, y - 4);
-    font(30, 600); ctx.fillStyle = INK; ctx.fillText('Stockcast', M + 50, y + 28);
+    const shop = d.shop || {};
+    footer = shop.name ? shop.name + '  ·  Sales forecast' : 'Stockcast report';
+    if (shop.logo) {
+      const lg = await image(shop.logo);
+      const k = Math.min(64 / lg.naturalHeight, 240 / lg.naturalWidth);
+      ctx.drawImage(lg, M, y - 6, lg.naturalWidth * k, lg.naturalHeight * k);
+      if (shop.name) { font(30, 600); ctx.fillStyle = INK; ctx.fillText(fit(shop.name, W - M * 2 - 240 - lg.naturalWidth * k), M + lg.naturalWidth * k + 22, y + 30); }
+    } else if (shop.name) {
+      font(34, 600); ctx.fillStyle = INK; ctx.fillText(fit(shop.name, CW - 300), M, y + 30);
+    } else {
+      logo(M - 4, y - 4);
+      font(30, 600); ctx.fillStyle = INK; ctx.fillText('Stockcast', M + 50, y + 28);
+    }
     font(20); ctx.fillStyle = INK2; ctx.textAlign = 'right'; ctx.fillText(d.date, W - M, y + 26); ctx.textAlign = 'left';
-    y += 60; rule(); y += 36;
+    y += 72; rule(); y += 36;
     para(d.label, 28, INK2);
     para(d.number, 104, INK, 600);
     y += 8;
@@ -216,7 +227,7 @@
     save([blob], 'stockcast-summary.png', 'image/png');
   }
 
-  async function pdf(d) {
+  async function pdf(d, asBlob) {
     await summary(d);
     newPage();
     para('Sales charts', 40, INK, 600);
@@ -233,6 +244,13 @@
       ctx.drawImage(shot, M, y, CW, h);
       y += h + 44;
     }
+    if (d.compare) {
+      need(420);
+      para('Compare periods', 40, INK, 600);
+      y += 16;
+      table(d.compare.head, d.compare.rows, d.compare.widths, d.compare.left);
+      y += 30;
+    }
     need(130 + d.weeks.length * 42);
     y += 20;
     para('Forecast by week', 40, INK, 600);
@@ -246,7 +264,9 @@
       table(d.products.head, d.products.rows, d.products.widths, d.products.left);
     }
     keep();
-    save(makePDF(pages, W, H), 'stockcast-report.pdf', 'application/pdf');
+    const parts = makePDF(pages, W, H);
+    if (asBlob) return new Blob(parts, { type: 'application/pdf' });
+    save(parts, 'stockcast-report.pdf', 'application/pdf');
   }
 
   window.Report = { png: png, pdf: pdf };

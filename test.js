@@ -86,4 +86,9 @@ const here = function (f) { return require('fs').existsSync(require('path').join
 require('fs').readFileSync(__dirname + '/sw.js', 'utf8').match(/const FILES = \[(.*)\]/)[1].match(/'[^']+'/g).forEach(function (f) { assert.ok(here(f.slice(1, -1) || '.'), f); });
 JSON.parse(require('fs').readFileSync(__dirname + '/manifest.webmanifest', 'utf8')).icons.forEach(function (i) { assert.ok(here(i.src), i.src); });
 
-console.log('ALL OK');
+// Excel: what we write, we can read back (quotes, commas and <> included)
+const X = require('./xlsx.js');
+X.toCSV(Buffer.concat(X.build([{ name: 'T', rows: [['date', 'item', 'qty'], ['2026-03-15', 'Rice, "5kg" <big>', 3.5]] }]))).then(function (csv) {
+  assert.strictEqual(csv, 'date,item,qty\n2026-03-15,"Rice, ""5kg"" <big>",3.5');
+  console.log('ALL OK');
+});

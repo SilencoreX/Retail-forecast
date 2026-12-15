@@ -1,6 +1,6 @@
 /*
  * Stockcast – tiny SVG chart library (no dependencies).
- * Charts: line (with forecast band), vertical bars, horizontal bars.
+ * Charts: line (with forecast band), vertical bars, horizontal bars, heat map.
  * Everything is drawn with inline attributes so a chart can be exported as PNG.
  */
 (function (root) {
@@ -356,6 +356,51 @@
     });
   }
 
+  /* --------------------------------------------------------------- heat map */
+
+  /** opts: {rows:[label], cols:[label], tips:[title per column], values:[row][col] or null, height} Darker blue = higher. */
+  function heat(el, opts) {
+    el.__draw = function () { heat(el, opts); };
+    const T = theme();
+    const parts = mount(el);
+    const svg = parts.svg;
+    const W = Math.max(280, el.clientWidth);
+    const rows = opts.rows, cols = opts.cols, gap = 3;
+    const m = { l: 40, t: 4, b: 26, r: 2 };
+    const cw = (W - m.l - m.r) / cols.length;
+    const ch = Math.max(24, Math.min(34, (W < 500 ? 28 : 34)));
+    const H = m.t + rows.length * ch + m.b;
+    svg.setAttribute('width', W);
+    svg.setAttribute('height', H);
+    svg.setAttribute('viewBox', '0 0 ' + W + ' ' + H);
+    svg.setAttribute('role', 'img');
+    svg.setAttribute('aria-label', opts.label || 'Heat map');
+    svg.setAttribute('style', 'font-family:' + T.font);
+    let max = 0;
+    opts.values.forEach(function (r) { r.forEach(function (v) { if (v != null && v > max) max = v; }); });
+    let h = '<rect width="' + W + '" height="' + H + '" fill="' + T.surface + '"/>';
+    rows.forEach(function (r, i) {
+      h += '<text x="' + (m.l - 8) + '" y="' + (m.t + i * ch + ch / 2 + 4) + '" text-anchor="end" font-size="11" fill="' + T.ink2 + '">' + esc(r) + '</text>';
+      cols.forEach(function (c, j) {
+        const v = opts.values[i][j];
+        h += '<rect x="' + (m.l + j * cw + gap / 2) + '" y="' + (m.t + i * ch + gap / 2) + '" width="' + Math.max(2, cw - gap) + '" height="' + (ch - gap) + '" rx="5" fill="' + (v == null ? T.grid : T.forecast) + '"' + (v == null ? ' fill-opacity="0.6"' : ' fill-opacity="' + (0.08 + 0.92 * (max ? v / max : 0)).toFixed(3) + '"') + '/>';
+      });
+    });
+    const every = Math.max(1, Math.ceil(cols.length / Math.max(3, Math.floor((W - m.l) / 44))));
+    cols.forEach(function (c, j) {
+      if (j % every === 0) h += '<text x="' + (m.l + j * cw + cw / 2) + '" y="' + (H - 7) + '" text-anchor="middle" font-size="11" fill="' + T.ink2 + '">' + esc(c) + '</text>';
+    });
+    svg.innerHTML = h;
+    scrub(el, svg, function (ev) {
+      const r = svg.getBoundingClientRect();
+      const j = Math.floor((ev.clientX - r.left - m.l) / cw);
+      const i = Math.floor((ev.clientY - r.top - m.t) / ch);
+      const v = i >= 0 && i < rows.length && j >= 0 && j < cols.length ? opts.values[i][j] : null;
+      if (v == null) { hideTip(parts.tip); return; }
+      showTip(el, parts.tip, '<b>' + esc(rows[i] + ', ' + ((opts.tips && opts.tips[j]) || cols[j])) + '</b><div>' + legendDot(T.forecast) + esc(opts.name || 'Average per day') + '<span>' + esc(opts.valFmt(v)) + '</span></div>', m.l + j * cw + cw / 2, m.t + i * ch + ch / 2);
+    }, function () { hideTip(parts.tip); });
+  }
+
   /* ------------------------------------------------------------- PNG export */
 
   // A canvas copy of a chart. The SVG is read at call time, so the chart may change right after.
@@ -406,5 +451,5 @@
     Array.prototype.forEach.call(document.querySelectorAll('.chart'), function (el) { if (el.__draw) el.__draw(); });
   }
 
-  root.Charts = { line: line, vbars: vbars, hbars: hbars, exportPNG: exportPNG, image: image, redrawAll: redrawAll, compact: compact, full: full, fmtDay: fmtDay, theme: theme };
+  root.Charts = { line: line, vbars: vbars, hbars: hbars, heat: heat, exportPNG: exportPNG, image: image, redrawAll: redrawAll, compact: compact, full: full, fmtDay: fmtDay, theme: theme };
 })(window);

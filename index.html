@@ -53,13 +53,16 @@
           <div class="menu-list">
             <button type="button" data-dl="pdf"><b>Full report (PDF)</b><small>Summary, charts and every product</small></button>
             <button type="button" data-dl="png"><b>Main page (PNG)</b><small>One picture of the summary</small></button>
+            <button type="button" data-dl="xlsx"><b>Excel workbook (.xlsx)</b><small>Summary, forecast and products in sheets</small></button>
+            <button type="button" data-dl="share" id="shareItem" hidden><b>Share report</b><small>Send the PDF by WhatsApp, email and more</small></button>
+            <button type="button" data-dl="shop" aria-haspopup="dialog"><b>Shop name and logo</b><small id="shopSub">Shown at the top of reports</small></button>
             <button type="button" data-dl="forecast"><b>Forecast (CSV)</b><small>Day by day, with the likely range</small></button>
             <button type="button" data-dl="products"><b>Products (CSV)</b><small>Demand and suggested stock</small></button>
           </div>
         </details>
-        <label class="btn primary" for="file" id="uploadBtn" tabindex="0" role="button">Upload CSV</label>
-        <input type="file" id="file" accept=".csv,text/csv,text/plain" class="sr" tabindex="-1" multiple>
-        <input type="file" id="addFile" accept=".csv,text/csv,text/plain" class="sr" tabindex="-1" multiple>
+        <label class="btn primary" for="file" id="uploadBtn" tabindex="0" role="button">Upload file</label>
+        <input type="file" id="file" accept=".csv,.xlsx,text/csv,text/plain,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" class="sr" tabindex="-1" multiple>
+        <input type="file" id="addFile" accept=".csv,.xlsx,text/csv,text/plain,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" class="sr" tabindex="-1" multiple>
       </div>
     </div>
   </header>
@@ -69,7 +72,7 @@
       <h1 id="headline">Reading your sales…</h1>
       <p class="sub" id="subline"></p>
       <div class="cta">
-        <button class="btn primary big" type="button" data-upload>Upload CSV files</button>
+        <button class="btn primary big" type="button" data-upload>Upload CSV or Excel files</button>
         <a class="btn big" href="#forecast">See the forecast</a>
         <button class="btn big" id="installBtn" type="button" hidden>Install app</button>
       </div>
@@ -106,6 +109,9 @@
           <button type="button" data-v="90" aria-pressed="false">90 days</button>
         </div>
       </div>
+      <label class="field" id="upliftField">What if sales change
+        <span class="range"><input type="range" id="uplift" min="-30" max="30" step="5" value="0" aria-describedby="upliftNote"><output id="upliftOut" for="uplift">0%</output></span>
+      </label>
       <label class="field" id="catField" hidden>Category
         <select id="category"></select>
       </label>
@@ -122,6 +128,8 @@
         </select>
       </label>
     </div>
+
+    <p class="uplift-note" id="upliftNote" hidden></p>
 
     <section class="section" id="forecast" aria-labelledby="forecastH">
       <h2 id="forecastH">Sales forecast</h2>
@@ -182,6 +190,17 @@
           <p class="note" id="catNote"></p>
           <div id="catChart"></div>
         </div>
+        <div class="panel wide reveal" id="heatPanel">
+          <div class="panel-head"><h3 id="heatTitle">Busiest days by month</h3><button class="btn small" type="button" data-png="heatChart">Save</button></div>
+          <p class="note" id="heatNote"></p>
+          <div id="heatChart"></div>
+        </div>
+        <div class="panel wide reveal" id="cmpPanel">
+          <div class="panel-head"><h3 id="cmpTitle">Compare periods</h3></div>
+          <p class="note" id="cmpNote"></p>
+          <div class="scroll" id="cmpTable"></div>
+          <div class="scroll" id="storeTable"></div>
+        </div>
         <div class="panel wide reveal" id="btPanel">
           <div class="panel-head"><h3>How accurate was the forecast?</h3><button class="btn small" type="button" data-png="btChart">Save</button></div>
           <p class="note" id="btNote"></p>
@@ -193,6 +212,7 @@
     <section class="section" id="productsSection" aria-labelledby="prodH">
       <h2 id="prodH">Products in highest demand</h2>
       <p class="lede" id="prodLede"></p>
+      <div class="movers" id="movers"></div>
       <div class="panel reveal">
         <div class="table-tools">
           <input type="search" id="search" placeholder="Search products" aria-label="Search products">
@@ -203,8 +223,8 @@
     </section>
 
     <section class="section help" aria-labelledby="helpH">
-      <h2 id="helpH">Preparing your CSV</h2>
-      <p class="lede">You can upload many files together, for example one per month or per store. One row per sale (or per product per day). Column names are matched automatically, so “Qty”, “Item Name” or “Order Date” work too. Dates can be 2026-03-15 or 15/03/2026.</p>
+      <h2 id="helpH">Preparing your file</h2>
+      <p class="lede">Upload CSV or Excel (.xlsx) files, many together if you like, for example one per month or per store. For Excel, the first sheet with data is used. One row per sale (or per product per day). Column names are matched automatically, so “Qty”, “Item Name” or “Order Date” work too. Dates can be 2026-03-15 or 15/03/2026.</p>
       <div class="panel scroll reveal">
         <table>
           <thead><tr><th>Column</th><th>Required</th><th>Example</th></tr></thead>
@@ -221,6 +241,24 @@
     </section>
   </main>
 
+  <dialog id="shopDlg" aria-labelledby="shopH">
+    <form method="dialog" id="shopForm">
+      <h2 id="shopH">Shop name and logo</h2>
+      <p>They appear at the top of the PDF and PNG report. They are saved only in this browser.</p>
+      <label class="field">Shop name
+        <input type="text" id="shopName" maxlength="60" autocomplete="organization" placeholder="For example, Sharma General Store">
+      </label>
+      <div class="field">Logo
+        <div class="logo-row"><span class="logo-prev" id="logoPrev">No logo</span><label class="btn small" for="shopLogo" id="logoPick" tabindex="0" role="button">Choose image</label></div>
+        <input type="file" id="shopLogo" accept="image/png,image/jpeg,image/webp,image/svg+xml" class="sr" tabindex="-1">
+      </div>
+      <div class="dlg-actions">
+        <button class="btn" type="button" id="shopClear">Remove both</button>
+        <button class="btn primary" value="save" id="shopSave">Save</button>
+      </div>
+    </form>
+  </dialog>
+
   <footer>
     <div class="wrap">
       <p>Everything runs in your browser. Your CSV is not uploaded anywhere. Forecasts are estimates from past patterns and cannot know about new promotions, price changes or shop closures.</p>
@@ -233,6 +271,7 @@
   <script src="three.min.js"></script>
   <script src="scene.js"></script>
   <script src="ui.js"></script>
+  <script src="xlsx.js"></script>
   <script src="report.js"></script>
   <script src="app.js"></script>
 </body>

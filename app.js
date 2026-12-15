@@ -19,13 +19,22 @@
     query: '',
     showAll: false,
     files: [], // uploaded files: {name, text, ds}; empty while the sample is shown
+    uplift: 0, // the what-if, in percent
+    stock: {}, // stock in hand by product name, kept in this browser
+    shop: { name: '', logo: '' }, // shown at the top of reports
   };
   let last = null; // latest computed results (for downloads)
 
+  function stored(key, fallback) {
+    try { const v = localStorage.getItem(key); return v ? JSON.parse(v) : fallback; } catch (e) { return fallback; } // storage can be blocked
+  }
+  function keep(key, v) { try { localStorage.setItem(key, JSON.stringify(v)); } catch (e) { /* full or blocked */ } }
   try {
     const c = localStorage.getItem('stockcast.currency');
     if (c !== null) state.cur = c;
   } catch (e) { /* storage can be blocked */ }
+  state.stock = stored('stockcast.stock', {});
+  state.shop = Object.assign(state.shop, stored('stockcast.shop', {}));
 
   /* ---------------------------------------------------------------- helpers */
 
@@ -89,7 +98,7 @@
     const ds = F.buildDataset(F.parseCSV(window.SampleData.generate()));
     state.files = [];
     show(ds);
-    notice('info', '<strong>Sample data.</strong> ' + rowsAndRange(ds) + ' Upload your own CSV files to replace it.');
+    notice('info', '<strong>Sample data.</strong> ' + rowsAndRange(ds) + ' Upload your own files to replace it.');
   }
 
   /** items: [{name, text}] or [{name, error}]. With add, they join the files already loaded. */
@@ -167,7 +176,12 @@
     if (!files.length) return;
     window.UI.busy(files.length > 1 ? 'Reading ' + files.length + ' files' : 'Reading ' + files[0].name);
     Promise.all(files.map(function (f) {
-      if (/\.xlsx?$/i.test(f.name)) return { name: f.name, error: 'Excel files cannot be read directly. Save it as CSV and upload that.' };
+      if (/\.xls$/i.test(f.name)) return { name: f.name, error: 'Old Excel files (.xls) cannot be read. In Excel use Save As and choose .xlsx or CSV.' };
+      if (/\.xls[xm]$/i.test(f.name)) {
+        return f.arrayBuffer().then(window.Xlsx.toCSV).then(
+          function (t) { return { name: f.name, text: t }; },
+          function (e) { return { name: f.name, error: e.message || 'Could not be opened.' }; });
+      }
       return f.text().then(
         function (t) { return { name: f.name, text: t }; },
         function () { return { name: f.name, error: 'Could not be opened.' }; });
@@ -198,7 +212,11 @@
     const n = y.length;
     const H = state.H;
     const tbl = ds.hasProduct && ds.products.length > 1 ? F.productTable(ds, H, fc.model, state.metric, filt) : null;
+    applyUplift(fc, tbl);
     last = { y: y, fc: fc, tbl: tbl, filt: filt };
+    const un = $('upliftNote');
+    un.hidden = !state.uplift;
+    un.innerHTML = state.uplift ? 'The forecast, totals and stock below include <b>' + (state.uplift > 0 ? '+' : '-') + Math.abs(state.uplift) + '%</b>, your what-if. The model did not predict this change.' : '';
 
     // Headline
     const hh = Math.min(H, n);
@@ -225,9 +243,33 @@
     drawProducts(tbl);
     drawCategories(recs, ds);
     drawBacktest(fc);
+    drawHeat(y, ds);
+    drawCompare(y, ds, fc);
+    drawMovers(tbl);
     drawProductTable(tbl);
     window.Scene.set({ y: y, minDay: ds.minDay, forecast: fc.forecast, date: fullDate, value: exact });
     window.UI.reveal();
+  }
+
+  // Your what-if: every forecast number is multiplied. Last-period numbers stay real.
+  function applyUplift(fc, tbl) {
+    const k = 1 + state.uplift / 100;
+    if (tbl) tbl.rows.forEach(function (r) { ['revenue', 'units'].forEach(function (m) { if (r[m]) r[m].base = r[m].next; }); });
+    if (k === 1) return;
+    ['forecast', 'lo', 'hi'].forEach(function (key) { fc[key] = fc[key].map(function (v) { return v * k; }); });
+    if (!tbl) return;
+    tbl.rows.forEach(function (r) {
+      ['revenue', 'units'].forEach(function (m) {
+        const v = r[m];
+        if (!v) return;
+        v.next *= k;
+        v.safety *= k;
+        v.change = v.last > 0 ? v.next / v.last - 1 : null;
+      });
+      if (r.units) r.suggestedStock = Math.ceil(r.units.next + r.units.safety);
+      const c = r[tbl.measure].change;
+      r.trend = c == null ? 'New' : c >= 0.1 ? 'Rising' : c <= -0.1 ? 'Falling' : 'Steady';
+    });
   }
 
   /* ------------------------------------------------------------------ hero */
@@ -458,7 +500,99 @@
     });
   }
 
+  function drawHeat(y, ds) {
+    let idx = 0;
+    const spans = F.groupMonths(y, ds.minDay).map(function (m) { const s = idx; idx += m.days; return { m: m, s: s, e: idx }; }).slice(-12);
+    $('heatPanel').hidden = spans.length < 2;
+    if (spans.length < 2) return;
+    const order = [1, 2, 3, 4, 5, 6, 0];
+    const values = order.map(function (d) {
+      return spans.map(function (sp) {
+        let t = 0, c = 0;
+        for (let i = sp.s; i < sp.e; i++) if (F.dow(ds.minDay + i) === d) { t += y[i]; c++; }
+        return c ? t / c : null;
+      });
+    });
+    let best = [0, 0];
+    values.forEach(function (r, i) { r.forEach(function (v, j) { if (v != null && v > values[best[0]][best[1]]) best = [i, j]; }); });
+    $('heatTitle').textContent = 'Busiest days by month';
+    $('heatNote').textContent = 'Average ' + unitWord() + ' per day, for each weekday in each month. Darker is higher. The strongest was ' + F.WEEKDAYS[order[best[0]]] + 's in ' + monthName(spans[best[1]].m) + ' (' + short(values[best[0]][best[1]]) + ' a day).';
+    C.heat($('heatChart'), {
+      rows: order.map(function (d) { return F.WEEKDAYS[d].slice(0, 3); }),
+      cols: spans.map(function (sp) { return sp.m.label; }),
+      tips: spans.map(function (sp) { return monthName(sp.m); }),
+      values: values, valFmt: exact, name: 'Average per day', label: 'Heat map of average ' + unitWord() + ' by weekday and month',
+    });
+  }
+
+  function rel(a, b) { return b > 0 ? pct(a / b - 1) + (a >= b ? ' higher' : ' lower') : ''; }
+
+  function drawCompare(y, ds, fc) {
+    const n = y.length, H = state.H;
+    const win = function (a, b) { return sum(y.slice(a, b)); };
+    const now = win(n - H, n);
+    const next = sum(fc.forecast);
+    const rows = [];
+    const day = function (i) { return C.fmtDay(ds.minDay + i, true); };
+    if (n >= 364 + H) { const p = win(n - 364 - H, n - 364); rows.push(['Same ' + H + ' days a year ago', day(n - 364 - H) + ' to ' + day(n - 365), p, rel(now, p) && 'Latest is ' + rel(now, p)]); }
+    if (n >= 2 * H) { const p = win(n - 2 * H, n - H); rows.push(['Previous ' + H + ' days', day(n - 2 * H) + ' to ' + day(n - H - 1), p, rel(now, p) && 'Latest is ' + rel(now, p)]); }
+    rows.push(['Last ' + H + ' days', day(n - H) + ' to ' + day(n - 1), now, 'Latest period']);
+    rows.push(['Next ' + H + ' days (forecast)', C.fmtDay(fc.startDay, true) + ' to ' + C.fmtDay(fc.startDay + H - 1, true), next, rel(next, now) && rel(next, now) + ' than the latest']);
+    $('cmpTitle').textContent = 'Compare periods';
+    $('cmpNote').textContent = 'The same length of time, side by side. Change the forecast length above to compare 30, 60 or 90 days.';
+    let h = '<table><thead><tr><th>Period</th><th class="num">' + (isRev() ? 'Revenue' : 'Units') + ' and comparison</th></tr></thead><tbody>';
+    rows.forEach(function (r) { h += '<tr><td class="name">' + esc(r[0]) + '<small>' + esc(r[1]) + '</small></td><td class="num">' + exact(r[2]) + '<small>' + esc(r[3]) + '</small></td></tr>'; });
+    $('cmpTable').innerHTML = h + '</tbody></table>';
+    last.compare = { head: ['Period', 'Dates', isRev() ? 'Revenue' : 'Units', '', 'Compared with the latest'], widths: [0.27, 0.3, 0.16, 0.03, 0.24], left: [0, 1, 4], rows: rows.map(function (r) { return [r[0], r[1], exact(r[2]), '', r[3]]; }) };
+
+    // store against store
+    const box = $('storeTable');
+    box.innerHTML = '';
+    if (ds.stores.length < 2 || state.store || n < 2 * H) return;
+    const list = ds.stores.map(function (s) {
+      const ys = F.dailySeries(F.filterRecords(ds, { category: state.category || undefined, store: s }), state.metric, ds.minDay, ds.maxDay);
+      return { name: s, a: sum(ys.slice(n - H)), b: sum(ys.slice(n - 2 * H, n - H)) };
+    }).sort(function (p, q) { return q.a - p.a; }).slice(0, 15);
+    let t = '<table><thead><tr><th>Store</th><th class="num">Last ' + H + ' days</th><th class="num">Previous ' + H + ' days</th><th class="num">Change</th></tr></thead><tbody>';
+    list.forEach(function (s) { t += '<tr><td class="name">' + esc(s.name) + '</td><td class="num">' + exact(s.a) + '</td><td class="num">' + exact(s.b) + '</td><td class="num">' + (s.b > 0 ? (s.a >= s.b ? '▲ ' : '▼ ') + pct(s.a / s.b - 1) : '–') + '</td></tr>'; });
+    box.innerHTML = t + '</tbody></table>';
+  }
+
+  // who is rising, falling or has stopped selling (not affected by the what-if)
+  function drawMovers(tbl) {
+    const box = $('movers');
+    box.innerHTML = '';
+    if (!tbl) return;
+    const m = tbl.measure;
+    const rise = function (r) { return r[m].last > 0 ? (r[m].base == null ? r[m].next : r[m].base) / r[m].last - 1 : null; };
+    const list = function (title, rows, fmt) {
+      return '<div><h3>' + title + '</h3>' + (rows.length ? '<ol>' + rows.slice(0, 5).map(function (r) { return '<li><span title="' + esc(r.name) + '">' + esc(r.name) + '</span><span>' + fmt(r) + '</span></li>'; }).join('') + '</ol>' : '<p class="none">None right now.</p>') + '</div>';
+    };
+    const up = tbl.rows.filter(function (r) { const c = rise(r); return c != null && c >= 0.1; }).sort(function (a, b) { return rise(b) - rise(a); });
+    const down = tbl.rows.filter(function (r) { const c = rise(r); return c != null && c <= -0.1; }).sort(function (a, b) { return rise(a) - rise(b); });
+    const gone = tbl.rows.filter(function (r) { return r[m].last === 0 && r[m].total > 0; }).sort(function (a, b) { return b[m].total - a[m].total; });
+    box.innerHTML = list('Rising fast', up, function (r) { return '▲ ' + pct(rise(r)); }) + list('Falling', down, function (r) { return '▼ ' + pct(rise(r)); }) + list('Not sold in ' + state.H + ' days', gone, function (r) { return 'earlier ' + cell(r[m].total); });
+  }
+
   /* ---------------------------------------------------------- product table */
+
+  // Stock in hand typed by the user: days it lasts and how much to order
+  function stockInfo(r) {
+    const have = state.stock[r.name];
+    if (have == null || have === '' || !r.units) return null;
+    const perDay = r.units.next / state.H;
+    return { have: +have, days: perDay > 0 ? +have / perDay : Infinity, order: Math.max(0, (r.suggestedStock || 0) - have) };
+  }
+  function stockCells(r) {
+    const s = stockInfo(r);
+    const fmt = function (v) { return Math.round(v).toLocaleString(state.cur === '₹' ? 'en-IN' : 'en-US'); };
+    return {
+      days: s ? (s.days > 365 ? '365+' : s.days < 10 ? (Math.round(s.days * 10) / 10) : Math.round(s.days)) : '–',
+      low: !!s && s.days < 7,
+      order: s ? (s.order > 0 ? fmt(s.order) : 'Enough') : '–',
+      go: !!s && s.order > 0,
+    };
+  }
 
   function demandOrder(d) { return d === 'High' ? 0 : d === 'Medium' ? 1 : 2; }
 
@@ -470,7 +604,7 @@
     const hasCat = state.ds.categories.length > 0;
     const hasStock = state.ds.hasUnits;
     $('prodLede').textContent = 'Ranked by expected ' + unitWord() + ' over the next ' + H + ' days. High demand means the top fifth of products.' +
-      (hasStock ? ' Suggested stock is expected units plus a buffer, so you run short about 1 time in 20.' : '');
+      (hasStock ? ' Suggested stock is expected units plus a buffer, so you run short about 1 time in 20. Type what you have in stock to see how many days it lasts and what to order. It is saved in this browser.' : '');
     const val = {
       rank: function (r) { return r.rank; },
       name: function (r) { return r.name.toLowerCase(); },
@@ -480,6 +614,9 @@
       change: function (r) { return r[m].change == null ? -Infinity : r[m].change; },
       demand: function (r) { return demandOrder(r.demand); },
       stock: function (r) { return r.suggestedStock || 0; },
+      have: function (r) { const s = stockInfo(r); return s ? s.have : -1; },
+      days: function (r) { const s = stockInfo(r); return s ? s.days : Infinity; },
+      order: function (r) { const s = stockInfo(r); return s ? s.order : -1; },
     };
     let rows = tbl.rows.slice();
     const q = state.query.trim().toLowerCase();
@@ -498,7 +635,7 @@
     ];
     if (hasCat) cols.push({ k: 'category', t: 'Category' });
     cols.push({ k: 'last', t: 'Last ' + H + ' days', num: true }, { k: 'next', t: 'Next ' + H + ' days', num: true }, { k: 'change', t: 'Change', num: true }, { k: 'demand', t: 'Demand' });
-    if (hasStock) cols.push({ k: 'stock', t: 'Suggested stock', num: true });
+    if (hasStock) cols.push({ k: 'stock', t: 'Suggested stock', num: true }, { k: 'have', t: 'In stock now', num: true }, { k: 'days', t: 'Days left', num: true }, { k: 'order', t: 'Order now', num: true });
 
     let h = '<table><thead><tr>';
     cols.forEach(function (c) {
@@ -509,11 +646,14 @@
     shown.forEach(function (r) {
       const v = r[m];
       const ch = v.change == null ? '–' : (v.change >= 0 ? '▲ ' : '▼ ') + pct(v.change);
-      h += '<tr><td class="num">' + r.rank + '</td><td class="name">' + esc(r.name) + '</td>' +
+      const sc = stockCells(r);
+      h += '<tr data-name="' + esc(r.name) + '"><td class="num">' + r.rank + '</td><td class="name">' + esc(r.name) + '</td>' +
         (hasCat ? '<td>' + esc(r.category) + '</td>' : '') +
         '<td class="num">' + cell(v.last) + '</td><td class="num">' + cell(v.next) + '</td><td class="num">' + ch + '</td>' +
         '<td><span class="tag ' + r.demand.toLowerCase() + '"><i></i>' + r.demand + '</span></td>' +
-        (hasStock ? '<td class="num">' + (r.suggestedStock || 0).toLocaleString(state.cur === '₹' ? 'en-IN' : 'en-US') + '</td>' : '') + '</tr>';
+        (hasStock ? '<td class="num">' + (r.suggestedStock || 0).toLocaleString(state.cur === '₹' ? 'en-IN' : 'en-US') + '</td>' +
+          '<td class="num"><input class="stock-in" type="number" inputmode="numeric" min="0" step="1" data-stock="' + esc(r.name) + '" value="' + (state.stock[r.name] == null ? '' : esc(state.stock[r.name])) + '" aria-label="Stock in hand for ' + esc(r.name) + '"></td>' +
+          '<td class="num days' + (sc.low ? ' low' : '') + '">' + sc.days + '</td><td class="num order' + (sc.go ? ' go' : '') + '">' + sc.order + '</td>' : '') + '</tr>';
     });
     if (!shown.length) h += '<tr><td colspan="' + cols.length + '">No products match your search.</td></tr>';
     $('productTable').innerHTML = h + '</tbody></table>';
@@ -544,14 +684,48 @@
     download('forecast_' + state.metric + '_' + state.H + 'days.csv', t);
   }
 
+  function stockCsv(r) {
+    const s = stockInfo(r);
+    return s ? ',' + s.have + ',' + (isFinite(s.days) ? s.days.toFixed(1) : '') + ',' + s.order : ',,,';
+  }
+
+  function downloadXlsx() {
+    const fc = last.fc;
+    const d = reportData();
+    const w = isRev() ? 'revenue' : 'units';
+    const r2 = function (v) { return Math.round(v * 100) / 100; };
+    const sheets = [
+      { name: 'Summary', head: false, widths: [28, 60], rows: [[(state.shop.name || 'Stockcast') + ' sales forecast'], [d.date], [d.label, d.number], [d.sub], [d.filters], ['Data', d.source], [''], ['What your history says']].concat(d.insights.map(function (t) { return [t]; })) },
+      { name: 'Forecast', widths: [14, 20, 14, 14], rows: [['Date', 'Forecast ' + w, 'Low', 'High']].concat(fc.forecast.map(function (v, i) { return [F.dayToISO(fc.startDay + i), r2(v), r2(fc.lo[i]), r2(fc.hi[i])]; })) },
+      { name: 'Weeks', widths: [16, 18, 14, 14], rows: [['Week starting', 'Forecast ' + w, 'Low', 'High']].concat(forecastWeeks(fc).map(function (x) { return [C.fmtDay(x.start, true), r2(x.value), r2(x.lo), r2(x.hi)]; })) },
+    ];
+    if (last.tbl) {
+      const m = last.tbl.measure, u = state.ds.hasUnits;
+      const head = ['Rank', 'Product', 'Category', 'Last ' + state.H + ' days', 'Next ' + state.H + ' days', 'Change %', 'Demand', 'Trend'].concat(u ? ['Suggested stock', 'In stock now', 'Days left', 'Order now'] : []);
+      const line = function (r) {
+        const v = r[m], s = stockInfo(r);
+        return [r.rank, r.name, r.category, r2(v.last), r2(v.next), v.change == null ? '' : Math.round(v.change * 1000) / 10, r.demand, r.trend].concat(u ? [r.suggestedStock || 0, s ? s.have : '', s && isFinite(s.days) ? Math.round(s.days * 10) / 10 : '', s ? s.order : ''] : []);
+      };
+      sheets.push({ name: 'Products', widths: [7, 34, 18, 16, 16, 11, 10, 10, 16, 14, 11, 12], rows: [head].concat(last.tbl.rows.map(line)) });
+      const need = last.tbl.rows.filter(function (r) { const s = stockInfo(r); return s && s.order > 0; }).sort(function (a, b) { return stockInfo(b).order - stockInfo(a).order; });
+      if (need.length) sheets.push({ name: 'Order list', widths: [34, 16, 14, 12, 12], rows: [['Product', 'Suggested stock', 'In stock now', 'Days left', 'Order now']].concat(need.map(function (r) { const s = stockInfo(r); return [r.name, r.suggestedStock || 0, s.have, isFinite(s.days) ? Math.round(s.days * 10) / 10 : '', s.order]; })) });
+    }
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob(window.Xlsx.build(sheets), { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
+    a.download = 'stockcast-forecast.xlsx';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+  }
+
   function downloadProducts() {
     if (!last || !last.tbl) return;
     const m = last.tbl.measure;
-    let t = 'rank,product,category,last_' + state.H + '_days,next_' + state.H + '_days,change_percent,demand,trend' + (state.ds.hasUnits ? ',suggested_stock_units' : '') + '\n';
+    let t = 'rank,product,category,last_' + state.H + '_days,next_' + state.H + '_days,change_percent,demand,trend' + (state.ds.hasUnits ? ',suggested_stock_units,in_stock,days_left,order_quantity' : '') + '\n';
     last.tbl.rows.forEach(function (r) {
       const v = r[m];
       t += [r.rank, csvCell(r.name), csvCell(r.category), v.last.toFixed(2), v.next.toFixed(2), v.change == null ? '' : (v.change * 100).toFixed(1), r.demand, r.trend].join(',') +
-        (state.ds.hasUnits ? ',' + (r.suggestedStock || 0) : '') + '\n';
+        (state.ds.hasUnits ? ',' + (r.suggestedStock || 0) + stockCsv(r) : '') + '\n';
     });
     download('product_demand_' + state.H + 'days.csv', t);
   }
@@ -566,25 +740,27 @@
       ['Highest demand', $('kTop').textContent],
     ];
     const filters = [isRev() ? 'Revenue' : 'Units sold', state.H + ' day forecast'];
+    if (state.uplift) filters.push('What-if ' + (state.uplift > 0 ? '+' : '-') + Math.abs(state.uplift) + '% (your assumption)');
     if (state.ds.categories.length > 1) filters.push(state.category || 'All categories');
     if (state.ds.stores.length > 1) filters.push(state.store || 'All stores');
     const chart = function (id, title, note) { return { el: $(id), title: title || $(id.replace('Chart', 'Title')).textContent, note: $(note).textContent }; };
     const charts = [chart('mainChart', 'Sales forecast', 'modelNote'), chart('monthChart', '', 'monthNote'), chart('dowChart', '', 'dowNote')];
     if (!$('prodPanel').hidden) charts.push(chart('prodChart', '', 'prodNote'));
     if (!$('catPanel').hidden) charts.push(chart('catChart', '', 'catNote'));
+    if (!$('heatPanel').hidden) charts.push(chart('heatChart', '', 'heatNote'));
     if (!$('btPanel').hidden) charts.push(chart('btChart', 'How accurate was the forecast?', 'btNote'));
     let products = null;
     if (tbl) {
       const m = tbl.measure;
       const units = state.ds.hasUnits;
       products = {
-        head: ['#', 'Product', 'Last ' + state.H + ' days', 'Next ' + state.H + ' days', 'Change', 'Demand'].concat(units ? ['Stock'] : []),
-        widths: units ? [0.05, 0.31, 0.15, 0.15, 0.11, 0.11, 0.12] : [0.05, 0.39, 0.17, 0.17, 0.11, 0.11],
+        head: ['#', 'Product', 'Last ' + state.H + ' days', 'Next ' + state.H + ' days', 'Change', 'Demand'].concat(units ? ['Stock', 'Have', 'Order'] : []),
+        widths: units ? [0.05, 0.25, 0.13, 0.13, 0.1, 0.1, 0.08, 0.08, 0.08] : [0.05, 0.39, 0.17, 0.17, 0.11, 0.11],
         left: [1],
         rows: tbl.rows.map(function (r) {
           const v = r[m];
           const row = [String(r.rank), r.name, cell(v.last), cell(v.next), v.change == null ? '–' : (v.change >= 0 ? '+' : '-') + pct(v.change), r.demand];
-          if (units) row.push((r.suggestedStock || 0).toLocaleString(state.cur === '₹' ? 'en-IN' : 'en-US'));
+          if (units) { const sc = stockCells(r), si = stockInfo(r); row.push((r.suggestedStock || 0).toLocaleString(state.cur === '₹' ? 'en-IN' : 'en-US'), si ? String(si.have) : '–', sc.order); }
           return row;
         }),
       };
@@ -600,6 +776,8 @@
       insights: Array.from($('insights').children, function (li) { return li.textContent; }),
       weeks: forecastWeeks(last.fc).map(function (w) { return [C.fmtDay(w.start, true), exact(w.value), exact(w.lo), exact(w.hi)]; }),
       charts: charts,
+      compare: last.compare,
+      shop: state.shop,
       products: products,
     };
   }
@@ -607,18 +785,81 @@
   function downloadAs(kind) {
     if (!last) { notice('error', '<strong>Nothing to download.</strong> This selection has no sales.'); $('notice').scrollIntoView({ block: 'center' }); return; }
     if (kind === 'forecast') { downloadForecast(); return; }
+    if (kind === 'xlsx') { downloadXlsx(); return; }
     if (kind === 'products') {
       if (last.tbl) downloadProducts();
       else { notice('error', '<strong>No product list.</strong> The data has no product column.'); $('notice').scrollIntoView({ block: 'center' }); }
       return;
     }
-    window.UI.busy(kind === 'pdf' ? 'Making your PDF report' : 'Making your picture');
+    window.UI.busy(kind === 'png' ? 'Making your picture' : 'Making your PDF report');
     setTimeout(function () {
-      window.Report[kind](reportData()).catch(function (e) {
+      (kind === 'share' ? window.Report.pdf(reportData(), true).then(share) : window.Report[kind](reportData())).catch(function (e) {
         notice('error', '<strong>Could not make the download.</strong> ' + esc(e.message || 'Please try again.'));
       }).finally(window.UI.done);
     }, 60);
   }
+
+  // Share sheet (WhatsApp, email...). Browsers want a fresh tap for it, so if the report took too long, ask for one.
+  let pendingShare = null;
+  function share(blob) {
+    pendingShare = new File([blob], 'stockcast-report.pdf', { type: 'application/pdf' });
+    return sendShare(false);
+  }
+  function sendShare(fresh) {
+    return navigator.share({ files: [pendingShare], title: (state.shop.name || 'Stockcast') + ' sales forecast' }).catch(function (e) {
+      if (e && e.name === 'AbortError') return;
+      if (fresh) throw e;
+      notice('info', '<strong>The report is ready.</strong> <button class="btn small" type="button" data-share>Share it now</button>');
+      $('notice').scrollIntoView({ block: 'center' });
+    });
+  }
+  (function () {
+    const ok = navigator.canShare && navigator.canShare({ files: [new File([''], 'a.pdf', { type: 'application/pdf' })] });
+    $('shareItem').hidden = !ok;
+  })();
+
+  // shop name and logo
+  function shopButton() { $('shopSub').textContent = state.shop.name || (state.shop.logo ? 'Logo added' : 'Shown at the top of reports'); }
+  let draftLogo = '';
+  function logoPreview(url) { $('logoPrev').innerHTML = url ? '<img alt="Logo preview" src="' + url + '">' : 'No logo'; }
+  function openShop() {
+    $('shopName').value = state.shop.name;
+    draftLogo = state.shop.logo;
+    logoPreview(draftLogo);
+    $('shopDlg').showModal();
+  }
+  $('logoPick').addEventListener('keydown', function (e) { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); $('shopLogo').click(); } });
+  $('shopLogo').addEventListener('change', function (e) {
+    const f = e.target.files[0];
+    e.target.value = '';
+    if (!f) return;
+    const url = URL.createObjectURL(f);
+    const img = new Image();
+    img.onload = function () { // shrink, so it fits in the browser's storage
+      const k = Math.min(1, 480 / img.naturalWidth, 240 / img.naturalHeight);
+      const c = document.createElement('canvas');
+      c.width = Math.max(1, Math.round(img.naturalWidth * k));
+      c.height = Math.max(1, Math.round(img.naturalHeight * k));
+      c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+      draftLogo = c.toDataURL('image/png');
+      logoPreview(draftLogo);
+      URL.revokeObjectURL(url);
+    };
+    img.onerror = function () { URL.revokeObjectURL(url); $('logoPrev').textContent = 'Could not open'; };
+    img.src = url;
+  });
+  $('shopForm').addEventListener('submit', function () {
+    state.shop = { name: $('shopName').value.trim(), logo: draftLogo };
+    keep('stockcast.shop', state.shop);
+    shopButton();
+  });
+  $('shopClear').addEventListener('click', function () {
+    state.shop = { name: '', logo: '' };
+    keep('stockcast.shop', state.shop);
+    shopButton();
+    $('shopDlg').close();
+  });
+  shopButton();
 
   /* ----------------------------------------------------------------- events */
 
@@ -644,7 +885,26 @@
   $('currency').value = state.cur;
   $('file').addEventListener('change', function (e) { readFiles(e.target.files, false); e.target.value = ''; });
   $('addFile').addEventListener('change', function (e) { readFiles(e.target.files, true); e.target.value = ''; });
-  $('notice').addEventListener('click', function (e) { if (e.target.closest('[data-add]')) $('addFile').click(); });
+  $('notice').addEventListener('click', function (e) {
+    if (e.target.closest('[data-add]')) $('addFile').click();
+    if (e.target.closest('[data-share]') && pendingShare) sendShare(true).catch(function () { notice('error', '<strong>Could not open the share sheet.</strong> Use Download, then Full report (PDF).'); });
+  });
+  $('uplift').addEventListener('input', function (e) { const v = +e.target.value; $('upliftOut').textContent = (v > 0 ? '+' : '') + v + '%'; });
+  $('uplift').addEventListener('change', function (e) { state.uplift = +e.target.value; render(); });
+  $('productTable').addEventListener('input', function (e) { // stock in hand: update that row only, so typing is not interrupted
+    const inp = e.target.closest('input[data-stock]');
+    if (!inp || !last || !last.tbl) return;
+    const name = inp.getAttribute('data-stock');
+    if (inp.value === '' || +inp.value < 0) delete state.stock[name]; else state.stock[name] = Math.floor(+inp.value);
+    keep('stockcast.stock', state.stock);
+    const r = last.tbl.rows.filter(function (x) { return x.name === name; })[0];
+    const tr = inp.closest('tr');
+    if (!r || !tr) return;
+    const sc = stockCells(r);
+    const d = tr.querySelector('td.days'), o = tr.querySelector('td.order');
+    d.textContent = sc.days; d.classList.toggle('low', sc.low);
+    o.textContent = sc.order; o.classList.toggle('go', sc.go);
+  });
   Array.prototype.forEach.call(document.querySelectorAll('[data-upload]'), function (b) {
     b.addEventListener('click', function () { $('file').click(); });
   });
@@ -654,7 +914,8 @@
     const b = e.target.closest('button[data-dl]');
     if (!b) return;
     $('dlMenu').open = false;
-    downloadAs(b.getAttribute('data-dl'));
+    if (b.getAttribute('data-dl') === 'shop') openShop();
+    else downloadAs(b.getAttribute('data-dl'));
   });
   document.addEventListener('click', function (e) { if (!e.target.closest('#dlMenu')) $('dlMenu').open = false; });
   document.addEventListener('keydown', function (e) { if (e.key === 'Escape') $('dlMenu').open = false; });

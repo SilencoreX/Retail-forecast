@@ -1,6 +1,6 @@
 /* Stockcast – offline support. Network first, so a new upload shows at once; the saved copy is used only offline. */
-const CACHE = 'stockcast-v1';
-const FILES = ['./', 'style.css', 'forecast.js', 'sample.js', 'charts.js', 'three.min.js', 'scene.js', 'ui.js', 'report.js', 'app.js', 'geist.woff2', 'manifest.webmanifest', 'favicon.svg', 'icon-192.png'];
+const CACHE = 'stockcast-v2';
+const FILES = ['./', 'style.css', 'forecast.js', 'sample.js', 'charts.js', 'three.min.js', 'scene.js', 'ui.js', 'report.js', 'xlsx.js', 'app.js', 'geist.woff2', 'manifest.webmanifest', 'favicon.svg', 'icon-192.png'];
 
 self.addEventListener('install', function (e) {
   e.waitUntil(caches.open(CACHE).then(function (c) { return c.addAll(FILES); }).then(function () { return self.skipWaiting(); }));

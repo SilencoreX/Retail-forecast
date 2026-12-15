@@ -23,7 +23,12 @@ The page opens with generated sample data so it is never empty. Use **Upload sal
 ## Upload and download
 
 - Upload one or many CSV files together. **Add more files** joins new files to the ones already loaded.
-- **Download** (top right): full report as PDF, main page as PNG, forecast CSV, product CSV.
+- Upload **CSV or Excel (.xlsx)** files. For Excel, the first sheet with data is read; old `.xls` files must be saved as `.xlsx` first.
+- **Download** (top right): full report as PDF, main page as PNG, Excel workbook, forecast CSV, product CSV, and **Share report** on phones that support it.
+- **Shop name and logo** (in the Download menu) go at the top of the PDF and PNG. Saved in this browser only.
+- **What if sales change**: a slider from -30% to +30% for promotions or slow months. It is your assumption, not a prediction, and the page and reports say so.
+- **Stock in hand**: type it next to each product (needs a quantity column) to see days left and how much to order. Saved in this browser; it goes into the product CSV and the Excel workbook (with an Order list sheet).
+- **Compare periods** (previous period, same days last year, store against store), **Busiest days by month** heat map, and lists of products rising, falling or not sold lately.
 - On a phone, slide a finger sideways along a chart to read each day or month.
 - **Install app** (Android and desktop Chrome or Edge) adds it to the home screen; after one visit it also opens offline. On iPhone use Share, then Add to Home Screen.
 
@@ -49,7 +54,7 @@ One row per sale, or per product per day. Column names are matched automatically
 | store | Optional (adds a filter) | store, branch, outlet, city |
 | unit price | Optional | price, unit_price, rate (used when revenue is missing) |
 
-Dates can be `2026-03-15` or `15/03/2026` (day first is assumed unless the file proves otherwise). Comma, semicolon and tab separators work. Excel files must be saved as CSV first. See `sample_sales.csv`.
+Dates can be `2026-03-15` or `15/03/2026` (day first is assumed unless the file proves otherwise). Comma, semicolon and tab separators work. See `sample_sales.csv`.
 
 At least 21 days of history are needed. With 14 months or more, the forecast also learns festival and seasonal peaks.
 
@@ -74,6 +79,7 @@ All files sit in one folder, so they can be uploaded straight to GitHub.
 
 ```
 index.html        page
+xlsx.js           Excel reader and writer (no library)
 manifest.webmanifest, sw.js   install and offline
 favicon.svg, icon-*.png, apple-touch-icon.png   icons
 og.png            picture shown when the link is shared
