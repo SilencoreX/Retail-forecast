@@ -1,0 +1,84 @@
+const fs = require('fs');
+const path = require('path');
+const F = require('./forecast.js');
+const S = require('./sample.js');
+const assert = require('assert');
+
+const csv = S.generate();
+fs.writeFileSync(path.join(__dirname, 'sample_sales.csv'), csv);
+console.log('rows', csv.split('\n').length - 2, 'bytes', csv.length);
+
+let t0 = Date.now();
+const ds = F.buildDataset(F.parseCSV(csv));
+console.log('parse ms', Date.now() - t0, 'days', ds.nDays, F.dayToISO(ds.minDay), F.dayToISO(ds.maxDay), 'products', ds.products.length, 'stores', ds.stores, 'cats', ds.categories);
+assert.strictEqual(ds.nDays, 712);
+assert(ds.hasUnits && ds.hasRevenue);
+
+const y = F.dailySeries(ds.records, 'revenue', ds.minDay, ds.maxDay);
+for (const H of [30, 60, 90]) {
+  t0 = Date.now();
+  const fc = F.forecastSeries(y, ds.minDay, H);
+  const n = y.length;
+  const last = y.slice(n - H).reduce((a, b) => a + b, 0);
+  const next = fc.forecast.reduce((a, b) => a + b, 0);
+  console.log(`H=${H} model=${fc.model} ms=${Date.now() - t0} last=${Math.round(last)} next=${Math.round(next)} chg=${((next / last - 1) * 100).toFixed(1)}%`,
+    'wapeDaily', (fc.backtest.wapeDaily * 100).toFixed(1), 'wapeWeekly', (fc.backtest.wapeWeekly * 100).toFixed(1),
+    'cands', Object.entries(fc.backtest.candidates).map(([k, v]) => k + ':' + (v * 100).toFixed(1)).join(' '));
+  assert(fc.forecast.length === H && fc.lo.every((v, i) => v <= fc.forecast[i] + 1e-9 && fc.hi[i] >= fc.forecast[i]));
+}
+// forecasts must be non-negative and finite
+const fc = F.forecastSeries(y, ds.minDay, 30);
+assert(fc.forecast.every(v => isFinite(v) && v >= 0));
+
+t0 = Date.now();
+const pt = F.productTable(ds, 30, fc.model, 'revenue', {});
+console.log('productTable ms', Date.now() - t0);
+pt.rows.slice(0, 5).forEach(r => console.log(r.rank, r.name, r.demand, r.trend, Math.round(r.revenue.next), (r.revenue.change * 100).toFixed(0) + '%', 'stock', r.suggestedStock));
+pt.rows.slice(-2).forEach(r => console.log(r.rank, r.name, r.demand, r.trend));
+console.log('Diyas', pt.rows.find(r => r.name.startsWith('Diyas')).trend, 'Cold drink', pt.rows.find(r => r.name.startsWith('Cold')).trend);
+
+// month + weekday summaries
+console.log(F.groupMonths(y, ds.minDay).slice(-3).map(m => m.label + ':' + Math.round(m.value) + (m.full ? '' : '*')).join(' '));
+console.log(F.weekdayProfile(y, ds.minDay).map(Math.round));
+
+// Messy CSV: semicolons, quotes, dd/mm/yyyy, currency symbols, missing revenue, different headers
+const messy = 'Order Date;Item Name;Qty;Unit Price\n13/01/2026;"Tea, Gold";3;₹1,200.50\n14/01/2026;"Tea, Gold";2;₹1,200.50\n,,,\n31/01/2026;Biscuit;x;10\n';
+const d2 = F.buildDataset(F.parseCSV(messy));
+console.log('messy', d2.records.length, 'skipped', d2.skipped, d2.dayFirst, d2.records[0], d2.hasRevenue, d2.mapping);
+assert.strictEqual(d2.records[0].r, 3 * 1200.5);
+assert.strictEqual(F.dayToISO(d2.records[0].d), '2026-01-13');
+// US dates
+const us = F.buildDataset(F.parseCSV('date,product,sales\n01/31/2026,A,10\n02/01/2026,A,5\n'));
+assert.strictEqual(F.dayToISO(us.records[0].d), '2026-01-31'); assert.strictEqual(F.dayToISO(us.records[1].d), '2026-02-01');
+// Errors
+assert.throws(() => F.buildDataset(F.parseCSV('foo,bar\n1,2\n')), /date/);
+assert.throws(() => F.buildDataset(F.parseCSV('date,product\n2026-01-01,A\n')), /sales column/);
+// short series
+const short = F.forecastSeries(new Array(10).fill(5), ds.minDay, 7);
+assert.strictEqual(short, null);
+// 5-week series (no yoy, small backtest)
+const s5 = F.forecastSeries(y.slice(0, 40), ds.minDay, 14);
+console.log('40d series model', s5.model, s5.backtest && s5.backtest.days);
+// several files merged give the same totals as one file
+{
+  const F = require('./forecast.js');
+  const assert = require('assert');
+  const one = F.buildDataset(F.parseCSV('date,product,quantity\n2026-01-01,A,2\n2026-02-01,B,3\n'));
+  const jan = F.buildDataset(F.parseCSV('date,product,quantity\n2026-01-01,A,2\n'));
+  const feb = F.buildDataset(F.parseCSV('Order Date,Item Name,Qty\n01/02/2026,B,3\n'));
+  const both = F.mergeDatasets([jan, feb]);
+  assert.deepStrictEqual([both.minDay, both.maxDay, both.nDays, both.records.length], [one.minDay, one.maxDay, one.nDays, 2]);
+  assert.deepStrictEqual(both.products.slice().sort(), ['A', 'B']);
+  const rev = F.buildDataset(F.parseCSV('date,revenue\n2026-03-01,5\n'));
+  assert.throws(function () { F.mergeDatasets([jan, rev]); });
+
+  // PDF cross-reference offsets point at their objects
+  const pdf = Buffer.concat(require('./report.js').makePDF([new Uint8Array([1, 2, 3])], 1, 1).map(Buffer.from)).toString('latin1');
+  const start = +pdf.match(/startxref\n(\d+)/)[1];
+  assert.strictEqual(pdf.slice(start, start + 4), 'xref');
+  pdf.slice(start).match(/\d{10} 00000 n/g).forEach(function (line, i) {
+    assert.ok(pdf.startsWith((i + 1) + ' 0 obj', +line.slice(0, 10)));
+  });
+}
+
+console.log('ALL OK');
