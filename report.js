@@ -269,5 +269,5 @@
     save(parts, 'stockcast-report.pdf', 'application/pdf');
   }
 
-  window.Report = { png: png, pdf: pdf };
+  window.Report = { png: png, pdf: pdf, makePDF: makePDF };
 })();

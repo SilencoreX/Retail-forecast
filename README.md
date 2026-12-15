@@ -23,7 +23,7 @@ The page opens with generated sample data so it is never empty. Use **Upload sal
 ## Upload and download
 
 - Upload one or many CSV files together. **Add more files** joins new files to the ones already loaded.
-- Upload **CSV or Excel (.xlsx)** files. For Excel, the first sheet with data is read; old `.xls` files must be saved as `.xlsx` first.
+- Upload **CSV or Excel (.xlsx)** files. For Excel, the sheet with the most data is read; old binary `.xls` files must be saved as `.xlsx` first. Messy files are accepted: title rows above the header, `;` / tab / `|` separators, UTF-16 or Windows text, dates like `15-Mar-26`, `1.234,50` numbers, unfamiliar column names (guessed from the values), files without a header, and `.xls` files that are really HTML tables.
 - **Download** (top right): full report as PDF, main page as PNG, Excel workbook, forecast CSV, product CSV, and **Share report** on phones that support it.
 - **Shop name and logo** (in the Download menu) go at the top of the PDF and PNG. Saved in this browser only.
 - **What if sales change**: a slider from -30% to +30% for promotions or slow months. It is your assumption, not a prediction, and the page and reports say so.
@@ -56,7 +56,7 @@ One row per sale, or per product per day. Column names are matched automatically
 
 Dates can be `2026-03-15` or `15/03/2026` (day first is assumed unless the file proves otherwise). Comma, semicolon and tab separators work. See `sample_sales.csv`.
 
-At least 21 days of history are needed. With 14 months or more, the forecast also learns festival and seasonal peaks.
+With under 21 days the forecast is a plain average (shown as a rough estimate). With 3 weeks the weekly pattern is learned. With 14 months or more, the forecast also learns festival and seasonal peaks.
 
 ## How the forecast works
 
@@ -80,6 +80,8 @@ All files sit in one folder, so they can be uploaded straight to GitHub.
 ```
 index.html        page
 xlsx.js           Excel reader and writer (no library)
+sitepdf.js        "Whole website (PDF)": photographs the page with your data and builds the PDF
+html2canvas.min.js  library used by sitepdf.js (loaded only when that download is used)
 manifest.webmanifest, sw.js   install and offline
 favicon.svg, icon-*.png, apple-touch-icon.png   icons
 og.png            picture shown when the link is shared

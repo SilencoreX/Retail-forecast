@@ -55,7 +55,7 @@ assert.throws(() => F.buildDataset(F.parseCSV('foo,bar\n1,2\n')), /date/);
 assert.throws(() => F.buildDataset(F.parseCSV('date,product\n2026-01-01,A\n')), /sales column/);
 // short series
 const short = F.forecastSeries(new Array(10).fill(5), ds.minDay, 7);
-assert.strictEqual(short, null);
+assert.ok(short && short.short && short.model === 'simple'); // under 21 days: simple average, not an error
 // 5-week series (no yoy, small backtest)
 const s5 = F.forecastSeries(y.slice(0, 40), ds.minDay, 14);
 console.log('40d series model', s5.model, s5.backtest && s5.backtest.days);
@@ -71,6 +71,25 @@ console.log('40d series model', s5.model, s5.backtest && s5.backtest.days);
   assert.deepStrictEqual(both.products.slice().sort(), ['A', 'B']);
   const rev = F.buildDataset(F.parseCSV('date,revenue\n2026-03-01,5\n'));
   assert.throws(function () { F.mergeDatasets([jan, rev]); });
+
+  // messy files that used to fail: title rows, ; delimiter, month names, European numbers, odd headers, no headers, short history
+  const ld = function (t) { return F.buildDataset(F.parseCSV(t)); };
+  const a1 = ld('Shop sales report\nPrinted 3 March\n\nDay;Item;Sold\n15-Mar-26;Rice;3\n16-Mar-26;Rice;4\n');
+  assert.deepStrictEqual([a1.records.length, a1.hasUnits], [2, true]);
+  const a2 = ld('sep=;\nDate;Product;Amount\n15 March 2026;Tea;1.234,50\nMarch 16, 2026;Tea;(10)\n');
+  assert.deepStrictEqual(a2.records.map(function (r) { return r.d; }).length, 2);
+  const a3 = ld('when,what,how many\n15/03/2026,Soap,2\n16/03/2026,Oil,5\n17/03/2026,Soap,1\n');
+  assert.ok(a3.guessed.indexOf('date') >= 0 && a3.hasUnits && a3.hasProduct, 'guess columns from values');
+  const a4 = ld('15/03/2026,Soap,250\n16/03/2026,Oil,300\n17/03/2026,Soap,120\n');
+  assert.strictEqual(a4.records.length, 3);
+  const a5 = ld('date|qty\n2026-03-01|5\n2026-03-02|6\n');
+  assert.strictEqual(a5.records.length, 2);
+  const tiny = [];
+  for (let i = 1; i <= 10; i++) tiny.push('2026-03-' + String(i).padStart(2, '0') + ',Soap,' + (i + 2));
+  const t10 = ld('date,product,qty\n' + tiny.join('\n'));
+  const fc10 = F.forecastSeries(F.dailySeries(F.filterRecords(t10, {}), 'units', t10.minDay, t10.maxDay), t10.minDay, 14);
+  assert.ok(fc10 && fc10.forecast.length === 14 && fc10.short && fc10.forecast.every(isFinite));
+  assert.throws(function () { ld('foo,bar\nx,y\n'); }, /date column/);
 
   // PDF cross-reference offsets point at their objects
   const pdf = Buffer.concat(require('./report.js').makePDF([new Uint8Array([1, 2, 3])], 1, 1).map(Buffer.from)).toString('latin1');

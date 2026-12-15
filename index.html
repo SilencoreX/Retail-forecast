@@ -51,7 +51,8 @@
         <details class="menu" id="dlMenu">
           <summary class="btn"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11m-5-5 5 5 5-5M5 20h14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg><span>Download</span></summary>
           <div class="menu-list">
-            <button type="button" data-dl="pdf"><b>Full report (PDF)</b><small>Summary, charts and every product</small></button>
+            <button type="button" data-dl="pdf"><b>Report (PDF)</b><small>Summary, charts and every product</small></button>
+            <button type="button" data-dl="site"><b>Whole website (PDF)</b><small>The page as you see it, with your data</small></button>
             <button type="button" data-dl="png"><b>Main page (PNG)</b><small>One picture of the summary</small></button>
             <button type="button" data-dl="xlsx"><b>Excel workbook (.xlsx)</b><small>Summary, forecast and products in sheets</small></button>
             <button type="button" data-dl="share" id="shareItem" hidden><b>Share report</b><small>Send the PDF by WhatsApp, email and more</small></button>
@@ -224,7 +225,7 @@
 
     <section class="section help" aria-labelledby="helpH">
       <h2 id="helpH">Preparing your file</h2>
-      <p class="lede">Upload CSV or Excel (.xlsx) files, many together if you like, for example one per month or per store. For Excel, the first sheet with data is used. One row per sale (or per product per day). Column names are matched automatically, so “Qty”, “Item Name” or “Order Date” work too. Dates can be 2026-03-15 or 15/03/2026.</p>
+      <p class="lede">Upload CSV or Excel (.xlsx) files, many together if you like, for example one per month or per store. For Excel, the sheet with the most data is used. One row per sale (or per product per day). Column names are matched automatically, and if a name is unfamiliar the columns are recognised from what they hold. Title rows above the header are fine. Dates can be 2026-03-15 or 15/03/2026.</p>
       <div class="panel scroll reveal">
         <table>
           <thead><tr><th>Column</th><th>Required</th><th>Example</th></tr></thead>
@@ -237,7 +238,7 @@
           </tbody>
         </table>
       </div>
-      <p><a href="sample_sales.csv" download>Download the sample CSV</a> to see the layout. At least 3 weeks of history are needed; 14 months or more lets the forecast learn festival and seasonal peaks.</p>
+      <p><a href="sample_sales.csv" download>Download the sample CSV</a> to see the layout. 3 weeks or more gives a real forecast (less gives a rough average); 14 months or more lets the forecast learn festival and seasonal peaks.</p>
     </section>
   </main>
 
@@ -272,6 +273,7 @@
   <script src="scene.js"></script>
   <script src="ui.js"></script>
   <script src="xlsx.js"></script>
+  <script src="sitepdf.js"></script>
   <script src="report.js"></script>
   <script src="app.js"></script>
 </body>

@@ -24,6 +24,9 @@
     shop: { name: '', logo: '' }, // shown at the top of reports
   };
   let last = null; // latest computed results (for downloads)
+  // The hidden copy that makes the website PDF is handed the files and settings of the page that opened it
+  const feed = (function () { try { return window.frameElement && window.parent.__stockcastFeed; } catch (e) { return null; } })();
+  if (feed) document.documentElement.classList.add('pdf');
 
   function stored(key, fallback) {
     try { const v = localStorage.getItem(key); return v ? JSON.parse(v) : fallback; } catch (e) { return fallback; } // storage can be blocked
@@ -73,12 +76,6 @@
     return problems.length ? '<ul>' + problems.map(function (p) { return '<li>' + esc(p) + '</li>'; }).join('') + '</ul>' : '';
   }
 
-  function checkLength(ds) {
-    if (ds.nDays < 21) {
-      throw new Error('Only ' + ds.nDays + ' days of history found. Stockcast needs at least 21 days (3 weeks) to find a weekly pattern.');
-    }
-    return ds;
-  }
 
   // longest stretch without a single sale, often a month whose file was not added
   function longestGap(ds) {
@@ -117,7 +114,7 @@
     let ds;
     try {
       if (!kept.length) throw new Error('');
-      ds = checkLength(F.mergeDatasets(kept.map(function (k) { return k.ds; })));
+      ds = F.mergeDatasets(kept.map(function (k) { return k.ds; }));
     } catch (e) {
       notice('error', '<strong>Could not load ' + esc(items.length > 1 ? 'these files' : items[0].name) + '.</strong> ' + esc(e.message) + problemList(problems));
       $('notice').scrollIntoView({ block: 'center' });
@@ -128,6 +125,8 @@
 
     const gap = longestGap(ds);
     let html = '<strong>' + (kept.length > 1 ? kept.length + ' files loaded.' : esc(kept[0].name) + ' loaded.') + '</strong> ' + rowsAndRange(ds);
+    if (ds.nDays < 21) html += ' <strong>Only ' + ds.nDays + ' days of history,</strong> so the forecast is a rough average. Add more days for a better one.';
+    if (kept.some(function (k) { return k.ds.guessed && k.ds.guessed.length; })) html += ' Some columns were recognised from their values, not their names, so please check "Files and columns used".';
     if (ds.skipped) html += ' ' + ds.skipped + ' rows skipped because the date or sales value could not be read.';
     if (!ds.hasProduct && kept.some(function (k) { return k.ds.hasProduct; })) html += ' Product rankings are hidden because some files have no product column.';
     if (gap) html += ' No sales found from ' + C.fmtDay(gap[0], true) + ' to ' + C.fmtDay(gap[1], true) + '. If a file is missing, add it.';
@@ -151,6 +150,7 @@
     state.store = '';
     state.query = '';
     state.showAll = false;
+    if (ds.nDays < 56 && !feed) { state.gran = 'daily'; setPressed('granSeg', 'daily'); }
     $('search').value = '';
     if (!ds.hasRevenue) state.metric = 'units';
     else if (!ds.hasUnits) state.metric = 'revenue';
@@ -160,6 +160,12 @@
     setPressed('measureSeg', state.metric);
     fillSelect('category', 'catField', ds.categories, 'All categories');
     fillSelect('store', 'storeField', ds.stores, 'All stores');
+    if (feed) { // same view as the page that asked
+      Object.assign(state, feed.view);
+      $('category').value = state.category;
+      $('store').value = state.store;
+      setPressed('measureSeg', state.metric); setPressed('horizonSeg', state.H); setPressed('granSeg', state.gran); setPressed('histSeg', state.hist);
+    }
     render();
   }
 
@@ -171,21 +177,47 @@
     }).join('');
   }
 
+  /** Bytes to text: UTF-16 and UTF-8 with or without BOM, else Windows-1252 (Excel's "CSV" on Windows). */
+  function decode(buf) {
+    const b = new Uint8Array(buf);
+    if (b[0] === 0xff && b[1] === 0xfe) return new TextDecoder('utf-16le').decode(b);
+    if (b[0] === 0xfe && b[1] === 0xff) return new TextDecoder('utf-16be').decode(b);
+    try { return new TextDecoder('utf-8', { fatal: true }).decode(b); } catch (e) { return new TextDecoder('windows-1252').decode(b); }
+  }
+
+  // an .xls saved by "export" is often an HTML table: take the biggest one
+  function htmlTable(text) {
+    const tables = Array.from(new DOMParser().parseFromString(text, 'text/html').querySelectorAll('table'));
+    tables.sort(function (x, y) { return y.rows.length - x.rows.length; });
+    if (!tables.length) return null;
+    return Array.from(tables[0].rows).map(function (r) {
+      return Array.from(r.cells).map(function (c) { return '"' + c.textContent.trim().replace(/"/g, '""') + '"'; }).join(',');
+    }).join('\n');
+  }
+
+  function readOne(f) {
+    const fail = function (m) { return { name: f.name, error: m }; };
+    const ext = (/\.([a-z0-9]+)$/i.exec(f.name) || [, ''])[1].toLowerCase();
+    if (/^(pdf|docx?|pptx?|png|jpe?g|gif|webp|heic|zip|rar|7z|mp4|mov)$/.test(ext)) return Promise.resolve(fail('This is a ' + ext.toUpperCase() + ' file. Upload the sales sheet itself, as CSV or Excel (.xlsx).'));
+    return f.arrayBuffer().then(function (buf) {
+      const b = new Uint8Array(buf);
+      if (!b.length) return fail('The file is empty.');
+      const zip = b[0] === 0x50 && b[1] === 0x4b;
+      const ole = b[0] === 0xd0 && b[1] === 0xcf;
+      if (ole) return fail('This is an old Excel file (.xls). In Excel use Save As and choose .xlsx or CSV, then upload again.');
+      if (zip) return window.Xlsx.toCSV(buf).then(function (t) { return { name: f.name, text: t }; }, function (e) { return fail(e.message || 'Could not be opened.'); });
+      let text = decode(buf);
+      if (/<table[\s>]/i.test(text.slice(0, 5000)) || /<html[\s>]/i.test(text.slice(0, 500))) text = htmlTable(text) || '';
+      if (text.indexOf('\u0000') >= 0 || !text.trim()) return fail('This file does not look like a sales sheet. Upload a CSV or Excel (.xlsx) file.');
+      return { name: f.name, text: text };
+    }, function () { return fail('Could not be opened.'); });
+  }
+
   function readFiles(list, add) {
     const files = Array.from(list || []);
     if (!files.length) return;
     window.UI.busy(files.length > 1 ? 'Reading ' + files.length + ' files' : 'Reading ' + files[0].name);
-    Promise.all(files.map(function (f) {
-      if (/\.xls$/i.test(f.name)) return { name: f.name, error: 'Old Excel files (.xls) cannot be read. In Excel use Save As and choose .xlsx or CSV.' };
-      if (/\.xls[xm]$/i.test(f.name)) {
-        return f.arrayBuffer().then(window.Xlsx.toCSV).then(
-          function (t) { return { name: f.name, text: t }; },
-          function (e) { return { name: f.name, error: e.message || 'Could not be opened.' }; });
-      }
-      return f.text().then(
-        function (t) { return { name: f.name, text: t }; },
-        function () { return { name: f.name, error: 'Could not be opened.' }; });
-    })).then(function (items) {
+    Promise.all(files.map(readOne)).then(function (items) {
       setTimeout(function () { // let the loader paint before the heavy work
         let ok = false;
         try { ok = loadItems(items, add); } finally { window.UI.done(); }
@@ -223,7 +255,7 @@
     const lastSum = sum(y.slice(n - hh));
     const nextSum = sum(fc.forecast);
     const range = totalRange(fc, nextSum, fc.backtest && fc.backtest.wapeWeekly);
-    const chg = lastSum > 0 ? nextSum / lastSum - 1 : null;
+    const chg = lastSum > 0 && !fc.short ? nextSum / lastSum - 1 : null; // a 30-day total against 3 days of history means nothing
     $('headline').textContent = 'Next ' + H + ' days: ' + short(nextSum) + ' expected';
     let sub = '';
     if (chg != null) {
@@ -604,7 +636,8 @@
     const hasCat = state.ds.categories.length > 0;
     const hasStock = state.ds.hasUnits;
     $('prodLede').textContent = 'Ranked by expected ' + unitWord() + ' over the next ' + H + ' days. High demand means the top fifth of products.' +
-      (hasStock ? ' Suggested stock is expected units plus a buffer, so you run short about 1 time in 20. Type what you have in stock to see how many days it lasts and what to order. It is saved in this browser.' : '');
+      (hasStock ? ' Suggested stock is expected units plus a buffer, so you run short about 1 time in 20. Type what you have in stock to see how many days it lasts and what to order. It is saved in this browser.' : '') +
+      (feed && tbl.rows.length > 60 ? ' Showing the top 60 of ' + tbl.rows.length + ' products. The full list is in the Excel and CSV downloads.' : '');
     const val = {
       rank: function (r) { return r.rank; },
       name: function (r) { return r.name.toLowerCase(); },
@@ -626,8 +659,8 @@
       const x = val[k](a), y = val[k](b);
       return (x < y ? -1 : x > y ? 1 : 0) * state.sort.dir * (k === 'demand' ? -1 : 1);
     });
-    const LIMIT = 12;
-    const shown = state.showAll || q ? rows : rows.slice(0, LIMIT);
+    const LIMIT = feed ? 60 : 12;
+    const shown = state.showAll || q || feed ? rows.slice(0, feed ? LIMIT : rows.length) : rows.slice(0, LIMIT);
 
     const cols = [
       { k: 'rank', t: '#', num: true },
@@ -730,6 +763,22 @@
     download('product_demand_' + state.H + 'days.csv', t);
   }
 
+  function websitePdf() {
+    window.UI.busy('Making your website PDF');
+    const view = { metric: state.metric, H: state.H, category: state.category, store: state.store, cur: state.cur, gran: state.gran, hist: state.hist, uplift: state.uplift, sort: state.sort, query: '' };
+    window.SitePDF.make({ files: state.files.map(function (f) { return { name: f.name, text: f.text }; }), view: view, shop: state.shop }, function (t) { window.UI.busy(t); })
+      .then(function (blob) {
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(blob);
+        a.download = 'stockcast-website.pdf';
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+      })
+      .catch(function (e) { notice('error', '<strong>Could not make the website PDF.</strong> ' + esc(e.message || 'Please try again.') + ' The Report (PDF) option still works.'); })
+      .finally(window.UI.done);
+  }
+
   function reportData() {
     const tbl = last.tbl;
     const stats = [
@@ -786,6 +835,7 @@
     if (!last) { notice('error', '<strong>Nothing to download.</strong> This selection has no sales.'); $('notice').scrollIntoView({ block: 'center' }); return; }
     if (kind === 'forecast') { downloadForecast(); return; }
     if (kind === 'xlsx') { downloadXlsx(); return; }
+    if (kind === 'site') { websitePdf(); return; }
     if (kind === 'products') {
       if (last.tbl) downloadProducts();
       else { notice('error', '<strong>No product list.</strong> The data has no product column.'); $('notice').scrollIntoView({ block: 'center' }); }
@@ -961,6 +1011,10 @@
 
   // start with sample data so the page is never empty
   setTimeout(function () { // one frame for the loader, then the heavy work
-    try { loadSample(); } finally { setTimeout(window.UI.done, 700); }
+    try {
+      if (feed && feed.files.length) loadItems(feed.files, false);
+      else loadSample();
+    } finally { setTimeout(window.UI.done, feed ? 0 : 700); }
+    if (feed) setTimeout(function () { window.__pdfReady = true; }, 600);
   }, 60);
 })();

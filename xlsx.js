@@ -1,6 +1,6 @@
 /*
  * Stockcast – Excel (.xlsx) reader and writer, no libraries.
- * toCSV(buffer): first sheet with data -> CSV text (dates become 2026-03-15).
+ * toCSV(buffer): the sheet with the most data -> CSV text (dates become 2026-03-15).
  * build(sheets): [{name, rows, widths}] -> bytes of a .xlsx file (header row bold and frozen).
  * Needs DecompressionStream (all current browsers, Node 18+). Old .xls files are not supported.
  */
@@ -88,6 +88,7 @@
     ((await get('xl/sharedStrings.xml')) || '').replace(/<si\b[^>]*>([\s\S]*?)<\/si>/g, function (m, si) { shared.push(textOf(si)); return ''; });
     const dates = dateStyles((await get('xl/styles.xml')) || '');
 
+    const found = [];
     const sheets = (book.match(/<sheet\b[^>]*>/g) || []).map(function (t) { return { name: attr(t, 'name'), id: attr(t, 'r:id') }; });
     for (const sh of sheets) {
       const rel = (rels.match(/<Relationship\b[^>]*>/g) || []).filter(function (t) { return attr(t, 'Id') === sh.id; })[0];
@@ -97,6 +98,7 @@
       if (!xml) continue;
       const grid = {};
       let width = 0;
+      let cells = 0;
       xml.replace(/<c\b([^>]*?)(?:\/>|>([\s\S]*?)<\/c>)/g, function (m, a, inner) {
         const ref = attr(a, 'r');
         if (!ref || inner == null) return '';
@@ -113,17 +115,20 @@
         const r = +/\d+/.exec(ref)[0], c = colIndex(ref);
         (grid[r] = grid[r] || {})[c] = val;
         if (c + 1 > width) width = c + 1;
+        cells++;
         return '';
       });
       const rows = Object.keys(grid).map(Number).sort(function (x, y) { return x - y; });
       if (!rows.length) continue;
-      return rows.map(function (r) {
+      found.push({ cells: cells, csv: rows.map(function (r) {
         const line = [];
         for (let c = 0; c < width; c++) line.push(csvField(grid[r][c] || ''));
         return line.join(',');
-      }).join('\n');
+      }).join('\n') });
     }
-    throw new Error('This workbook has no data in it.');
+    if (!found.length) throw new Error('This workbook has no data in it.');
+    // the sheet with the most filled cells is the sales sheet, not a small notes or summary sheet
+    return found.sort(function (a, b) { return b.cells - a.cells; })[0].csv;
   }
 
   /* ---------------------------------------------------------------- write */
