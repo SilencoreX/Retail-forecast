@@ -81,4 +81,9 @@ console.log('40d series model', s5.model, s5.backtest && s5.backtest.days);
   });
 }
 
+// every file the offline cache and the install manifest name must be in the folder
+const here = function (f) { return require('fs').existsSync(require('path').join(__dirname, f)); };
+require('fs').readFileSync(__dirname + '/sw.js', 'utf8').match(/const FILES = \[(.*)\]/)[1].match(/'[^']+'/g).forEach(function (f) { assert.ok(here(f.slice(1, -1) || '.'), f); });
+JSON.parse(require('fs').readFileSync(__dirname + '/manifest.webmanifest', 'utf8')).icons.forEach(function (i) { assert.ok(here(i.src), i.src); });
+
 console.log('ALL OK');

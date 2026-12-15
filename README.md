@@ -24,6 +24,8 @@ The page opens with generated sample data so it is never empty. Use **Upload sal
 
 - Upload one or many CSV files together. **Add more files** joins new files to the ones already loaded.
 - **Download** (top right): full report as PDF, main page as PNG, forecast CSV, product CSV.
+- On a phone, slide a finger sideways along a chart to read each day or month.
+- **Install app** (Android and desktop Chrome or Edge) adds it to the home screen; after one visit it also opens offline. On iPhone use Share, then Add to Home Screen.
 
 ## Publish on GitHub Pages
 
@@ -31,6 +33,8 @@ The page opens with generated sample data so it is never empty. Use **Upload sal
 2. **Settings → Pages → Source: Deploy from a branch → `main`, `/ (root)` → Save**.
 
 The site goes live at `https://<your-username>.github.io/<repo-name>/` in a minute or two.
+
+The share picture uses the full site address, set in `index.html` (`canonical`, `og:url`, `og:image`). If the address changes, edit those three lines.
 
 ## CSV format
 
@@ -70,6 +74,9 @@ All files sit in one folder, so they can be uploaded straight to GitHub.
 
 ```
 index.html        page
+manifest.webmanifest, sw.js   install and offline
+favicon.svg, icon-*.png, apple-touch-icon.png   icons
+og.png            picture shown when the link is shared
 style.css         styles (off-white, black and blue)
 forecast.js       CSV parsing, forecasting, product ranking (also runs in Node)
 sample.js         sample data generator

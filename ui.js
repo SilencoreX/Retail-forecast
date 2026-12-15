@@ -33,5 +33,13 @@
   }
   addEventListener('scroll', onScroll, { passive: true });
 
+  // install as an app; the service worker also lets it open without internet
+  if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('sw.js').catch(function () {});
+  const install = document.getElementById('installBtn');
+  let prompt = null;
+  addEventListener('beforeinstallprompt', function (e) { e.preventDefault(); prompt = e; install.hidden = false; });
+  addEventListener('appinstalled', function () { install.hidden = true; });
+  install.addEventListener('click', function () { if (prompt) { prompt.prompt(); prompt = null; install.hidden = true; } });
+
   window.UI = { reveal: reveal, busy: busy, done: done };
 })();

@@ -124,6 +124,18 @@
   }
   function hideTip(tip) { tip.style.display = 'none'; }
 
+  // Mouse hover and finger slide. A lifted finger keeps the value on screen until a tap elsewhere.
+  function scrub(el, target, move, hide) {
+    target.addEventListener('pointermove', move);
+    target.addEventListener('pointerdown', move);
+    target.addEventListener('pointerleave', function (e) { if (e.pointerType === 'mouse') hide(); });
+    target.addEventListener('pointercancel', hide); // the page started scrolling
+    el.__hide = hide;
+  }
+  document.addEventListener('pointerdown', function (e) {
+    Array.prototype.forEach.call(document.querySelectorAll('.chart'), function (el) { if (el.__hide && !el.contains(e.target)) el.__hide(); });
+  });
+
   function legendDot(color, dashed) {
     return '<i class="sw" style="' + (dashed ? 'border-top:2px dashed ' + color + ';height:0;background:none' : 'background:' + color) + '"></i>';
   }
@@ -229,9 +241,7 @@
       if (row.band) body += '<div class="muted">Likely range<span>' + esc(opts.valFmt(row.band[0])) + ' to ' + esc(opts.valFmt(row.band[1])) + '</span></div>';
       showTip(el, parts.tip, body, X(xv), m.t + 30);
     }
-    hit.addEventListener('pointermove', move);
-    hit.addEventListener('pointerdown', move);
-    hit.addEventListener('pointerleave', function () { hover.style.display = 'none'; hideTip(parts.tip); });
+    scrub(el, hit, move, function () { hover.style.display = 'none'; hideTip(parts.tip); });
   }
 
   /* ----------------------------------------------------------- vertical bars */
@@ -290,17 +300,13 @@
       h += '<rect class="hit" data-i="' + i + '" x="' + (m.l + slot * i) + '" y="' + m.t + '" width="' + slot + '" height="' + ph + '" fill="transparent"/>';
     });
     svg.innerHTML = h;
-    Array.prototype.forEach.call(svg.querySelectorAll('rect.hit'), function (r) {
-      function on() {
-        const i = +r.getAttribute('data-i');
-        const it = items[i];
-        const cx = m.l + slot * i + slot / 2;
-        showTip(el, parts.tip, '<b>' + esc(it.tipLabel || it.label) + '</b><div>' + legendDot(T.actual) + esc(opts.name || 'Total') + '<span>' + esc(opts.valFmt(it.value)) + '</span></div>' + (it.note ? '<div class="muted">' + esc(it.note) + '</div>' : ''), cx, Y(it.value));
-      }
-      r.addEventListener('pointermove', on);
-      r.addEventListener('pointerdown', on);
-      r.addEventListener('pointerleave', function () { hideTip(parts.tip); });
-    });
+    // one listener for the whole chart: a touch stays with the element it started on, so read the bar from x
+    scrub(el, svg, function (ev) {
+      const i = Math.max(0, Math.min(items.length - 1, Math.floor((ev.clientX - svg.getBoundingClientRect().left - m.l) / slot)));
+      const it = items[i];
+      if (!it) return;
+      showTip(el, parts.tip, '<b>' + esc(it.tipLabel || it.label) + '</b><div>' + legendDot(T.actual) + esc(opts.name || 'Total') + '<span>' + esc(opts.valFmt(it.value)) + '</span></div>' + (it.note ? '<div class="muted">' + esc(it.note) + '</div>' : ''), m.l + slot * i + slot / 2, Y(it.value));
+    }, function () { hideTip(parts.tip); });
   }
 
   /* --------------------------------------------------------- horizontal bars */
@@ -346,9 +352,7 @@
         const rect = el.getBoundingClientRect();
         showTip(el, parts.tip, '<b>' + esc(it.label) + '</b><div>' + legendDot(T.actual) + esc(opts.name || 'Total') + '<span>' + esc(opts.valFmt(it.value)) + '</span></div>' + (it.sub ? '<div class="muted">' + esc(it.sub) + '</div>' : ''), ev.clientX - rect.left, 4 + i * rowH + 14);
       }
-      r.addEventListener('pointermove', on);
-      r.addEventListener('pointerdown', on);
-      r.addEventListener('pointerleave', function () { hideTip(parts.tip); });
+      scrub(el, r, on, function () { hideTip(parts.tip); });
     });
   }
 
